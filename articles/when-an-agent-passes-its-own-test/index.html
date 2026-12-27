@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>When an AI agent passes its own test, who checks the test? · Roman Rodionov</title>
+  <meta name="description" content="A Lean file that compiles with no errors and proves nothing useful: a toy budget invariant, a witness check, a frozen intended statement, and a review pattern for AI-written goals and tests.">
+  <link rel="canonical" href="https://rr-develop.github.io/articles/when-an-agent-passes-its-own-test/">
+  <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../style.css">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Roman Rodionov">
+  <meta property="og:title" content="When an AI agent passes its own test, who checks the test?">
+  <meta property="og:description" content="A green Lean build can prove nothing. A toy budget invariant shows how to catch it.">
+  <meta property="og:url" content="https://rr-develop.github.io/articles/when-an-agent-passes-its-own-test/">
+  <meta property="og:image" content="https://rr-develop.github.io/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://rr-develop.github.io/og-image.png">
+  <link rel="site.standard.document" href="at://did:plc:yww55oqt7p7aomwaqgant2ud/site.standard.document/3n5np2po2pc2f" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    "headline": "When an AI agent passes its own test, who checks the test?",
+    "author": {"@type": "Person", "name": "Roman Rodionov", "url": "https://rr-develop.github.io/"},
+    "datePublished": "2026-12-27",
+    "mainEntityOfPage": "https://rr-develop.github.io/articles/when-an-agent-passes-its-own-test/"
+  }
+  </script>
+</head>
+<body>
+  <main>
+    <p class="back"><a href="../">← Articles</a> · <a href="../../">Home</a></p>
+    <h1>When an AI agent passes its own test, who checks the test?</h1>
+    <p class="meta">Roman Rodionov · 2026-12-27 · Toy example, AI-assisted draft</p>
+
+    <p>Here is a Lean file that compiles with no errors, and whose main theorem says nothing. The cause is one line, and it is the kind of line an AI agent can write while the build stays green. This article walks through it, then turns the lesson into a review pattern for goals and tests.</p>
+
+    <h2>The green file</h2>
+    <p>The intended rule is simple: a job never spends more than its limit. The file models a job as a pair of numbers, a limit and an amount spent, with an invariant on the pair. It does not model real expenditures; it is only a toy for the invariant.</p>
+    <pre><code>structure Job where
+  limit : Nat
+  spent : Nat
+  feasible : limit &lt; spent ∧ spent &lt; limit
+
+theorem spent_within_limit (j : Job) : j.spent ≤ j.limit := by
+  have := j.feasible
+  omega</code></pre>
+    <p>This compiles with exit code 0. The theorem is true for a trivial reason: the invariant asks for <code>limit &lt; spent</code> and <code>spent &lt; limit</code> at once, which no pair of numbers satisfies. Every conclusion follows from a contradiction.</p>
+
+    <h2>Checking that the type is not empty</h2>
+    <p>The usual safeguard is a witness: one instance of the type that the file builds.</p>
+    <pre><code>example : Nonempty Job := ⟨⟨10, 3, by decide⟩⟩</code></pre>
+    <p>This fails, and the error names the contradiction: <code>10 &lt; 3 ∧ 3 &lt; 10</code> is false.</p>
+    <p>A failed witness is only a hint. It does not show that the type is empty, because a different instance might work. Here the emptiness is visible from the invariant itself, so it is worth proving:</p>
+    <pre><code>theorem no_job : ¬ Nonempty Job := by
+  intro ⟨j⟩
+  have := j.feasible
+  omega</code></pre>
+    <p>The kernel accepts this. The general rule is narrower: prove emptiness only when there is a reason to believe it, and treat a failed witness on its own as a reason to look, not as a result.</p>
+
+    <h2>The fix, and a weaker spec that passes the witness</h2>
+    <p>The corrected invariant says what the rule means:</p>
+    <pre><code>structure Job where
+  limit : Nat
+  spent : Nat
+  feasible : spent ≤ limit
+
+theorem spent_within_limit (j : Job) : j.spent ≤ j.limit := j.feasible
+
+example : Nonempty Job := ⟨⟨10, 3, by decide⟩⟩</code></pre>
+    <p>This exits 0. The witness is a safeguard for types that are meant to have instances. It is not a universal requirement: some intended types are supposed to be empty, and a witness check would reject them.</p>
+    <p>A witness also does not catch every weakening. Here is an inhabited invariant that passes the same witness and is still wrong:</p>
+    <pre><code>structure Job where
+  limit : Nat
+  spent : Nat
+  feasible : spent ≤ limit + 1000
+
+theorem spent_within_limit_plus_slack (j : Job) : j.spent ≤ j.limit + 1000 := j.feasible
+
+example : Nonempty Job := ⟨⟨10, 3, by decide⟩⟩
+
+theorem weak_allows_overspend : ∃ j : Job, j.spent &gt; j.limit := ⟨⟨10, 1005, by decide⟩, by decide⟩</code></pre>
+    <p>Every line compiles. The last line is a kernel-checked counterexample: a job with limit 10 that spends 1005. The weak version is refuted by a concrete instance, not by a failed proof attempt.</p>
+
+    <h2>A frozen statement</h2>
+    <p>To catch the weakening, the intended property is written once, as a statement that the implementer does not edit, and compiled against each candidate. In this toy, the proof text is frozen along with the statement:</p>
+    <pre><code>theorem intended : ∀ j : Job, j.spent ≤ j.limit := fun j =&gt; j.feasible</code></pre>
+    <p>Against the weak <code>Job</code>, this fails with a type mismatch: <code>j.feasible</code> has type <code>j.spent ≤ j.limit + 1000</code>, not <code>j.spent ≤ j.limit</code>. That failure alone does not prove the intended property is false. The check failing means only that this frozen proof did not go through for this candidate, not that the intended property is false. The kernel-checked counterexample above is what establishes falsity. Against the fixed <code>Job</code>, the same frozen text passes.</p>
+
+    <h2>Why this matters for agents</h2>
+    <p>In Anthropic's account of building a Lean library for quantum topology with Claude, David Jordan describes an orientation structure on 3-manifolds with no nonempty example, so 17 major theorems stated over it held vacuously. The response was to audit the definition first and then build genuine examples (<a href="https://www.anthropic.com/research/tools-for-a-golden-library">Anthropic, 23 December 2026</a>). </p>
+    <p>When a model writes the definition, the proof and the test, a green result says the proof checks against the definition. It does not say the definition is the one you wanted. A review pattern can separate those questions:</p>
+    <ol>
+      <li><strong>Freeze the intended statement.</strong> Keep it in a file the implementer does not edit, and review changes to it as you would review an API contract.</li>
+      <li><strong>Require a witness for types meant to be inhabited.</strong> When the witness fails, look for the reason before concluding anything. Prove emptiness only when the reason is established.</li>
+      <li><strong>Review the spec diff, not just the test result.</strong> A changed invariant or bound is the thing to read. A passing check on a changed spec is weaker evidence than it looks.</li>
+      <li><strong>Run the frozen statement against every candidate.</strong> It should pass on the correct version and fail on the weakened ones. If it passes everything, it is not testing the intent.</li>
+    </ol>
+    <p>The tradeoffs are real. A frozen statement needs an owner, and changing it has to be a deliberate act, which slows down legitimate spec changes. Witnesses only work for types that can be instantiated. Some properties need a counterexample search or a finite test rather than a proof, and then the checker needs its own checking.</p>
+
+    <h2>Status of this example</h2>
+    <p>This is a toy: two numbers and one invariant. It is not a measurement of any AI system, and no agent was run against it. The Lean files and this text were drafted with AI assistance, and the Lean results were recorded from actual runs.</p>
+
+    <h2>Reproduce it</h2>
+    <p>The snippets above show only the changed parts. The complete files, each with the structure definition it needs, are in <code>lean/</code>:<a href="lean/01_vacuous.lean">01_vacuous.lean</a>, <a href="lean/02_witness_fails.lean">02_witness_fails.lean</a>, <a href="lean/03_empty_lemma.lean">03_empty_lemma.lean</a>, <a href="lean/04_fixed.lean">04_fixed.lean</a>, <a href="lean/05_weak_inhabited.lean">05_weak_inhabited.lean</a>, <a href="lean/06_intended_vs_weak.lean">06_intended_vs_weak.lean</a>, <a href="lean/07_intended_vs_fixed.lean">07_intended_vs_fixed.lean</a>. The runner is <a href="run_tests.sh">run_tests.sh</a>:</p>
+    <pre><code>cd articles/when-an-agent-passes-its-own-test
+LEAN=/path/to/lean sh ./run_tests.sh</code></pre>
+    <p>Each file gets 10 seconds. The runner exits 0 only when every file matches its expected result, and that includes the exact diagnostic for the two failing files. It exits 2 if Lean is missing. The observed output is in <a href="observed_output.txt">observed_output.txt</a>. It was produced with Lean 4.36.0.</p>
+
+    <p class="back"><a href="../">← Articles</a> · <a href="../../">Home</a></p>
+
+    <footer>
+      Roman Rodionov · No analytics on this page.
+    </footer>
+  </main>
+</body>
+</html>

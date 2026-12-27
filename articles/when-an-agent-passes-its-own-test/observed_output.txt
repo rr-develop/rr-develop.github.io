@@ -1,0 +1,9 @@
+lean: Lean (version 4.36.0, x86_64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)
+PASS 01_vacuous.lean (exit 0)
+PASS 02_witness_fails.lean (exit 1)
+PASS 03_empty_lemma.lean (exit 0)
+PASS 04_fixed.lean (exit 0)
+PASS 05_weak_inhabited.lean (exit 0)
+PASS 06_intended_vs_weak.lean (exit 1)
+PASS 07_intended_vs_fixed.lean (exit 0)
+all 7 checks passed
