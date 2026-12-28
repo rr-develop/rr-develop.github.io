@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>An agent&#x27;s memory should compile · Roman Rodionov</title>
+  <meta name="description" content="Retrieving a proof is not reusing it. A compiled Lean module makes a checked lemma a dependency, with a runnable example, the paper&#x27;s figures and their limits.">
+  <link rel="canonical" href="https://rr-develop.github.io/articles/an-agent-memory-should-compile/">
+  <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../style.css">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Roman Rodionov">
+  <meta property="og:title" content="An agent&#x27;s memory should compile">
+  <meta property="og:description" content="Retrieving a proof is not reusing it. A compiled Lean module makes a checked lemma a dependency, with a runnable example, the paper&#x27;s figures and their limits.">
+  <meta property="og:url" content="https://rr-develop.github.io/articles/an-agent-memory-should-compile/">
+  <meta property="og:image" content="https://rr-develop.github.io/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://rr-develop.github.io/og-image.png">
+  <link rel="site.standard.document" href="at://did:plc:yww55oqt7p7aomwaqgant2ud/site.standard.document/3n5psuazutb2c" />
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "An agent's memory should compile",
+  "author": {
+    "@type": "Person",
+    "name": "Roman Rodionov",
+    "url": "https://rr-develop.github.io/"
+  },
+  "datePublished": "2026-12-28",
+  "mainEntityOfPage": "https://rr-develop.github.io/articles/an-agent-memory-should-compile/"
+}
+  </script>
+</head>
+<body>
+  <main>
+    <p class="back"><a href="../">← Articles</a> · <a href="../../">Home</a></p>
+    <h1>An agent&#x27;s memory should compile</h1>
+    <p class="meta">Roman Rodionov · 2026-12-28 · AI-assisted draft; examples built and checked with Lean 4.36.0</p>
+
+
+<p><em>A stored proof is a claim until a checker runs it against its statement. A compiled module lets the checker do that on every use.</em></p>
+<p>Give an AI agent a hard lemma today and it may solve it. Next week, unless someone kept the result, it solves it again. Stored results are often plain text, found by search and trusted because they look right. Lean offers a stronger option. A proof can be compiled into a module that other files import, and the kernel checks each use against the statement it imports.</p>
+<h2>A module is a dependency</h2>
+<p>A module with one checked lemma:</p>
+<pre><code>structure Job where
+  limit : Nat
+  spent : Nat
+  feasible : spent ≤ limit
+
+theorem spent_le_limit (j : Job) : j.spent ≤ j.limit := j.feasible</code></pre>
+<p>Build it to a compiled <code>.olean</code> file. A consumer imports it, uses the lemma by name, and states the exact fact it relies on:</p>
+<pre><code>import ChecksLib
+
+theorem two_jobs (j k : Job) : j.spent + k.spent ≤ j.limit + k.limit := by
+  have h1 := spent_le_limit j
+  have h2 := spent_le_limit k
+  omega
+
+example (j : Job) : j.spent ≤ j.limit := spent_le_limit j
+
+#print axioms two_jobs</code></pre>
+<p>The consumer compiles, and Lean prints <code>'two_jobs' depends on axioms: [propext, Quot.sound]</code>. The typed <code>example</code> checks the statement the consumer relies on. The kernel does not reject <code>sorry</code> by itself: a file that uses it still compiles, with a warning. The runner requires the exact expected axiom line, so a different axiom set fails the check.</p>
+<p>Remove the import and the same consumer fails at its first field access, because <code>Job</code> is no longer a known type. Knowing that a lemma exists somewhere does nothing until its module is imported.</p>
+<p>An import brings in declarations and their globally exported notation and instances. It does not bring local notation, section variables or <code>open</code> declarations from the source file. A consumer that depends on those must restate them.</p>
+<h2>The interface is the contract</h2>
+<p>Now weaken the module so the bound allows 1000 units of slack. The consumer is unchanged. It fails twice: <code>omega</code> cannot close the goal, and the typed <code>example</code> reports a type mismatch. The old proof is not accepted against the new interface.</p>
+<p>A vacuous library lemma fails in the opposite way: downstream checks can pass while the library item is wrong. The first article covers that case (<a href="https://rr-develop.github.io/articles/when-an-agent-passes-its-own-test/">the first article</a>). Check a witness when a hypothesis is meant to be satisfiable. Skip it when the theorem is meant to be about an empty type.</p>
+<h2>What the preprint reports</h2>
+<p>The GigaLean preprint by Ric Fulop and Neil Gershenfeld asks whether verified proofs accumulate and transfer between models without weight changes. Its <a href="https://github.com/ricfulop/mit-cba-gigalean/tree/main/paper">LaTeX source</a> is public. The figures below are paper-reported. The figures were checked against that source; the experiments were not independently replicated.</p>
+<ul><li><strong>Accumulation.</strong> On 25 capstones with eight prerequisites removed, pooled over three models (75 evaluations), persistent Verified Block Model (VBM) reaches 60.0% (45/75). Raw-text search over the same proofs reaches 46.7% (35/75), and unaided proving 14.7% (11/75). The 13.3-point gap to raw text has an interval from +3.6 to +23.8 and a Holm-adjusted p of 0.0781, which the paper calls borderline.</li><li><strong>Confound.</strong> The VBM arm compiles prerequisites into scope and supplies signature hints. The raw-text arm only exposes text. The paper says the gap therefore mixes scope with provenance machinery, and a control is still needed.</li><li><strong>Transfer.</strong> Cross-model transfer, with no weight changes, solves 64.7% (97/150) of tasks at eight waves. The recipient's own VBM reaches 60.0% on those tasks, and the paper reports no significant difference. All 142 successful transfer proofs, across nine donor-recipient cells including self-pairs, depended on stored donor proofs when those were deleted. That shows reliance on stored proofs. It does not show that an independent proof was impossible.</li><li><strong>Not used.</strong> The 50.9% to 78.3% headline compares model-only proving with a combined condition, so it is not a VBM-only effect.</li></ul>
+<h2>Memory as a build step</h2>
+<p>Treat stored knowledge as a build target:</p>
+<ol><li><strong>Search</strong> finds candidates. A candidate is a lead, not a dependency.</li><li><strong>Pin</strong> the commit, the Lean toolchain (here 4.36.0) and the hashes of every module the candidate imports.</li><li><strong>Compile</strong> the candidate to an <code>.olean</code> in a clean directory.</li><li><strong>Assert</strong> the expected statement with a typed <code>example</code>, and the expected axiom set with <code>#print axioms</code>. Reject any other output.</li><li><strong>Persist</strong> the module with its provenance, indexed by statement rather than by filename.</li><li><strong>Invalidate</strong> dependents when a dependency's hash changes. Mark withdrawn items as withdrawn rather than deleting them silently.</li></ol>
+<p>Code reuse is an import the build checks every time. Search finds candidates. Retraining changes weights, which nothing here does; the paper's transfer is storage and checking, not learning in the training sense.</p>
+<h2>Limits</h2>
+<ul><li><strong>Toolchain drift.</strong> An <code>.olean</code> built under one Lean version is not valid under another, so the pin is required.</li><li><strong>Dependency closure.</strong> A capstone inherits every prerequisite's statement. Memory has to track the whole graph.</li><li><strong>Wrong statements persist.</strong> Reuse carries a bad statement downstream, and the checks here catch only some of them.</li><li><strong>Retrieval scale.</strong> The paper reports that bounded type search misses 29% to 36.5% of known targets at its benchmark scale.</li><li><strong>Leakage.</strong> The paper says newly written, never-posted theorems are still needed to rule out pretraining exposure. That check is not reported here.</li></ul>
+<h2>Reproduce it</h2>
+<p>Sources: <a href="src/ChecksLib.lean">src/ChecksLib.lean</a>, <a href="src/weak/ChecksLib.lean">src/weak/ChecksLib.lean</a>, <a href="consumer/two_jobs.lean">consumer/two_jobs.lean</a> and <a href="consumer/two_jobs_noimport.lean">consumer/two_jobs_noimport.lean</a>. The runner builds both module versions in a temporary directory and removes it afterwards:</p>
+<pre><code>LEAN=/path/to/lean sh ./run_tests.sh</code></pre>
+<p>It needs <code>sh</code>, GNU coreutils <code>timeout</code> (each step gets 10 seconds), and a Lean 4 binary. It exits 0 only when every check matches, including the exact axiom line and the error counts. The observed output, produced with Lean 4.36.0, is in <a href="observed_output.txt">observed_output.txt</a>.</p>
+
+    <p class="back"><a href="../">← Articles</a> · <a href="../../">Home</a></p>
+
+    <footer>
+      Roman Rodionov · No analytics on this page.
+    </footer>
+  </main>
+</body>
+</html>

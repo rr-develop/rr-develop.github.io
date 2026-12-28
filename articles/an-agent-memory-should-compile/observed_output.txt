@@ -1,0 +1,7 @@
+lean: Lean (version 4.36.0, x86_64-unknown-linux-gnu, commit 611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9, Release)
+PASS build_good_module (exit 0)
+PASS build_weak_module (exit 0)
+PASS consumer_good_module (exit 0)
+PASS consumer_without_import (exit 1)
+PASS consumer_weakened_module (exit 1)
+all 5 checks passed
