@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>All tests green. What if you break the code on purpose? · Roman Rodionov</title>
+  <meta name="description" content="A green test run only says the tests passed. Break the code on purpose, one line at a time, and see which tests turn red: a small standard-library experiment with boundary faults.">
+  <link rel="canonical" href="https://rr-develop.github.io/articles/all-tests-green-break-the-code/">
+  <link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="../../style.css">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Roman Rodionov">
+  <meta property="og:title" content="All tests green. What if you break the code on purpose?">
+  <meta property="og:description" content="A green test run only says the tests passed. Break the code on purpose, one line at a time, and see which tests turn red: a small standard-library experiment with boundary faults.">
+  <meta property="og:url" content="https://rr-develop.github.io/articles/all-tests-green-break-the-code/">
+  <meta property="og:image" content="https://rr-develop.github.io/og-image.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://rr-develop.github.io/og-image.png">
+  <link rel="site.standard.document" href="at://did:plc:yww55oqt7p7aomwaqgant2ud/site.standard.document/3n5utsbpobk27" />
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "All tests green. What if you break the code on purpose?",
+  "author": {
+    "@type": "Person",
+    "name": "Roman Rodionov",
+    "url": "https://rr-develop.github.io/"
+  },
+  "datePublished": "2026-12-30",
+  "mainEntityOfPage": "https://rr-develop.github.io/articles/all-tests-green-break-the-code/"
+}
+  </script>
+</head>
+<body>
+  <main>
+    <p class="back"><a href="../">← Articles</a> · <a href="../../">Home</a></p>
+    <h1>All tests green. What if you break the code on purpose?</h1>
+    <p class="meta">Roman Rodionov · 2026-12-30 · AI-assisted article; the experiment was run with Python's standard library</p>
+
+<p>A green test run tells you the tests passed. It does not tell you that they would have failed if the code were wrong. Mutation testing asks that second question: change the code in a small, deliberate way, run the tests, and see whether anything turns red.</p>
+<p>This matters most for tests written quickly, by you or by an AI assistant. They can look thorough and still check only a few points.</p>
+<h2>The function and its tests</h2>
+<p>The example is a shipping fee in cents. Parcels up to 1 kg cost 500, parcels up to 5 kg cost 900, and heavier parcels cost 200 per extra kilogram. Express adds 1500. A zero or negative weight is rejected.</p>
+<pre><code>def shipping_fee(weight_kg, express=False):
+    if weight_kg &lt;= 0:
+        raise ValueError("weight must be positive")
+    if weight_kg &lt;= 1:
+        fee = 500
+    elif weight_kg &lt;= 5:
+        fee = 900
+    else:
+        fee = 900 + 200 * (weight_kg - 5)
+    if express:
+        fee += 1500
+    return fee</code></pre>
+<p>The baseline suite has four tests: one per band (including the heavy rate), plus express.</p>
+<pre><code>class BaselineTests(unittest.TestCase):
+    def test_light_parcel(self):
+        self.assertEqual(shipping_fee(0.5), 500)
+
+    def test_middle_parcel(self):
+        self.assertEqual(shipping_fee(3), 900)
+
+    def test_heavy_parcel(self):
+        self.assertEqual(shipping_fee(10), 1900)
+
+    def test_express_surcharge(self):
+        self.assertEqual(shipping_fee(3, express=True), 2400)</code></pre>
+<p>All four pass, and every assertion is correct. The question is what they would miss.</p>
+<h2>Breaking the code on purpose</h2>
+<p>The experiment applies one fault at a time. Each fault changes one fragment of the module in a temporary copy, the suite runs against that copy, and the original file is never modified. A fault the suite catches is <em>killed</em>. A fault that leaves every test passing <em>survives</em>.</p>
+<table><thead><tr><th>Fault</th><th>Change</th><th>Baseline</th></tr></thead><tbody><tr><td>M1</td><td>zero weight accepted (<code>&lt;= 0</code> becomes <code>&lt; 0</code>)</td><td>survives</td></tr><tr><td>M2</td><td>light band ends before 1 kg (<code>&lt;= 1</code> becomes <code>&lt; 1</code>)</td><td>survives</td></tr><tr><td>M4</td><td>heavy rate 200 becomes 100 per kg</td><td>killed</td></tr><tr><td>M5</td><td>express surcharge 1500 becomes 1000</td><td>killed</td></tr><tr><td>M6</td><td>express condition inverted</td><td>killed</td></tr><tr><td>M7</td><td>light fee 500 becomes 400</td><td>killed</td></tr><tr><td>M8</td><td>middle fee 900 becomes 950</td><td>killed</td></tr><tr><td>M9</td><td>every invalid weight returns 0 instead of raising</td><td>survives</td></tr><tr><td>M10</td><td>light band extended to 2 kg (<code>&lt;= 1</code> becomes <code>&lt;= 2</code>): weights in (1, 2] kg get 500 instead of 900</td><td>survives</td></tr><tr><td>M11</td><td>middle band extended to 6 kg (<code>&lt;= 5</code> becomes <code>&lt;= 6</code>): weights in (5, 6] kg get 900 instead of the heavy fee</td><td>survives</td></tr></tbody></table>
+<p>The baseline kills five of the ten faults. Four survivors move the zero-weight check or a band edge: M1 (weight 0 accepted), M2 (weight 1 changes band), M10 (weights in (1, 2] kg) and M11 (weights in (5, 6] kg). The baseline never calls 0, 1, 2 or 6, and none of its weights falls in those intervals, so none of these changes can fail it. The fifth survivor, M9, changes the result for every invalid weight, zero or negative, instead of raising. The missed cases are therefore boundary and neighbouring values, and invalid inputs, and the baseline calls neither kind.</p>
+<p>M3 (<code>&lt;= 5</code> becomes <code>&lt; 5</code>) is excluded as an equivalent mutant. The exclusion holds under this contract: the weight is an ordinary finite int or float (NaN, infinities and bool weights are outside the contract), <code>express</code> is a bool, and the observations are the fee's numeric value and whether an exception is raised. For every weight other than 5 the branch is unchanged. At exactly 5 the heavy formula gives <code>900 + 200 * (5 - 5)</code>, which equals the middle fee 900 in value. The type can still differ: <code>5.0</code> returns the float 900.0 in the heavy branch and the int 900 in the middle band. A type-sensitive test would tell them apart, but that observation is outside the contract, so the exclusion is a statement about this contract, not about every observation of the code.</p>
+<h2>Adding tests where the survivors are</h2>
+<p>The improved suite keeps the four baseline tests and adds six:</p>
+<pre><code>def test_zero_weight_rejected(self):
+    with self.assertRaises(ValueError):
+        shipping_fee(0)
+
+def test_negative_weight_rejected(self):
+    with self.assertRaises(ValueError):
+        shipping_fee(-1)
+
+def test_one_kg_is_still_light(self):
+    self.assertEqual(shipping_fee(1), 500)
+
+def test_two_kg_is_middle(self):
+    self.assertEqual(shipping_fee(2), 900)
+
+def test_five_kg_is_still_middle(self):
+    self.assertEqual(shipping_fee(5), 900)
+
+def test_six_kg_is_heavy(self):
+    self.assertEqual(shipping_fee(6), 1100)</code></pre>
+<p>The suite now kills all ten non-equivalent faults. The zero-weight test catches M1 and M9. The negative-weight test catches M9 only. The one-kilogram test catches M2, the two-kilogram test catches M10, and the six-kilogram test catches M11. The five-kilogram test is a regression check for the middle band: it passes on the original code and kills none of the five baseline survivors.</p>
+<h2>What the score does and does not mean</h2>
+<p>The score depends on the faults you chose. Ten hand-picked faults are not a sample of all possible faults, and 10 out of 10 on this list does not mean the function is correct. It means the suite notices these particular changes.</p>
+<p>A surviving fault means no test failed for that change. That has several causes. Sometimes the suite never calls the changed input. Sometimes it calls the input but asserts nothing that depends on the change. Sometimes the fault is equivalent to the original, as M3 is under the stated contract. Reading the mutant tells these cases apart. A killed fault shows only that the suite reacts to that change.</p>
+<p>The same applies to tests written by an AI assistant. A green run and a count of tests say little about whether the tests check anything. A few deliberate faults, placed where the logic changes, show quickly whether they do. The useful step is to read the survivors, ask which input would catch each one, and add that test.</p>
+<h2>Limits</h2>
+<p>This example is small and deliberately constructed: one function, ten counted faults, two suites. Equivalent mutants cannot generally be identified automatically. Tools generate mutants and may filter known trivial equivalents, but deciding that a mutant is equivalent needs manual reasoning, like the argument for M3. The example measures nothing about any AI system and is not a benchmark. Real projects need tools that generate many mutants and handle equivalent mutants and timeouts; those are outside this article.</p>
+<p>For background on the technique, see Yue Jia and Mark Harman, "An Analysis and Survey of the Development of Mutation Testing", IEEE Transactions on Software Engineering, 2011, <a href="https://doi.org/10.1109/TSE.2010.62">doi:10.1109/TSE.2010.62</a>.</p>
+<h2>Reproduce it</h2>
+<p>The files are <a href="example/shipping.py"><code>shipping.py</code></a>, <a href="example/test_baseline.py"><code>test_baseline.py</code></a>, <a href="example/test_improved.py"><code>test_improved.py</code></a> and <a href="example/run_mutants.py"><code>run_mutants.py</code></a>, using only the Python standard library. From the folder containing them:</p>
+<pre><code>python3 run_mutants.py</code></pre>
+<p>The script checks that the original code passes both suites and that each suite runs the expected number of tests (4 and 10). A mutant counts as killed only when unittest ends with FAILED and every failure or error comes from one of the suite's own test methods. A timeout, an import or collection problem, or an unexpected exit code is reported as a harness problem, not as a kill, and the script exits with status 2. The saved output is <a href="example/observed_output.txt"><code>observed_output.txt</code></a>:</p>
+<pre><code>original code passes both suites
+
+id   baseline  improved  description
+M1   passes    KILLED    zero weight accepted: '&lt;= 0' becomes '&lt; 0'
+M2   passes    KILLED    light/middle boundary at 1 kg: '&lt;= 1' becomes '&lt; 1'
+M3   passes    passes    middle/heavy boundary at 5 kg: '&lt;= 5' becomes '&lt; 5' (equivalent, excluded)
+M4   KILLED    KILLED    heavy rate changed: 200 per kg becomes 100 per kg
+M5   KILLED    KILLED    express surcharge changed: 1500 becomes 1000
+M6   KILLED    KILLED    express condition inverted
+M7   KILLED    KILLED    light fee changed: 500 becomes 400
+M8   KILLED    KILLED    middle fee changed: 900 becomes 950
+M9   passes    KILLED    every invalid weight (zero or negative) returns 0 instead of raising
+M10  passes    KILLED    light/middle boundary moved: '&lt;= 1' becomes '&lt;= 2'
+M11  passes    KILLED    middle/heavy boundary moved: '&lt;= 5' becomes '&lt;= 6'
+
+tests that killed each mutant:
+  M1 improved: test_zero_weight_rejected
+  M2 improved: test_one_kg_is_still_light
+  M4 baseline: test_heavy_parcel
+  M4 improved: test_heavy_parcel, test_six_kg_is_heavy
+  M5 baseline: test_express_surcharge
+  M5 improved: test_express_surcharge
+  M6 baseline: test_express_surcharge, test_heavy_parcel, test_light_parcel, test_middle_parcel
+  M6 improved: test_express_surcharge, test_five_kg_is_still_middle, test_heavy_parcel, test_light_parcel, test_middle_parcel, test_one_kg_is_still_light, test_six_kg_is_heavy, test_two_kg_is_middle
+  M7 baseline: test_light_parcel
+  M7 improved: test_light_parcel, test_one_kg_is_still_light
+  M8 baseline: test_express_surcharge, test_middle_parcel
+  M8 improved: test_express_surcharge, test_five_kg_is_still_middle, test_middle_parcel, test_two_kg_is_middle
+  M9 improved: test_negative_weight_rejected, test_zero_weight_rejected
+  M10 improved: test_two_kg_is_middle
+  M11 improved: test_six_kg_is_heavy
+
+baseline: killed 5 of 10 non-equivalent mutants
+improved: killed 10 of 10 non-equivalent mutants
+
+M3 excluded as equivalent: under the contract (ordinary finite int or float weight, bool express, the fee's numeric value and exceptions are observed), only weight 5 reaches a different branch, and there 900 + 200 * (5 - 5) equals 900. A type-sensitive test can tell them apart: 5.0 gives float 900.0 here and int 900 in the middle band</code></pre>
+
+    <p class="back"><a href="../">← Articles</a> · <a href="../../">Home</a></p>
+
+    <footer>
+      Roman Rodionov · No analytics on this page.
+    </footer>
+  </main>
+</body>
+</html>
