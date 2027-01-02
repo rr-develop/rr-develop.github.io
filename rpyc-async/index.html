@@ -85,7 +85,8 @@ rpyc.connect("localhost", 18861)   # RuntimeError: use async_connect() with awai
     </ol>
 
     <h2>Example</h2>
-    <p>Server (<code>server.py</code>):</p>
+    <p>This example has been tested on Linux.</p>
+    <p>Terminal 1: save the following as <code>server.py</code>, run <code>python server.py</code>, and leave it running:</p>
     <pre><code>import asyncio
 from rpyc_async import AsyncioServer, Service
 
@@ -96,11 +97,13 @@ class MyService(Service):
 
 async def main():
     server = AsyncioServer(MyService, port=18871)
-    await server.start()
-    await asyncio.sleep(8)
+    await server.serve_forever()
 
-asyncio.run(main())</code></pre>
-    <p>Client (<code>client.py</code>), run while the server is up:</p>
+try:
+    asyncio.run(main())
+except KeyboardInterrupt:
+    pass</code></pre>
+    <p>Terminal 2: save the following as <code>client.py</code> and run <code>python client.py</code> while the server is running:</p>
     <pre><code>import asyncio
 import rpyc_async as rpyc
 
@@ -112,7 +115,7 @@ async def main():
         await conn.aclose()
 
 asyncio.run(main())</code></pre>
-    <p class="caption">Expected output on stdout: <code>42</code>. The library also writes one INFO line per connection to stderr.</p>
+    <p class="caption">Expected output on stdout: <code>42</code>. The library also writes one INFO line per connection to stderr. When finished, press Ctrl+C in Terminal 1 to stop the server.</p>
 
     <h2>Upstream RPyC vs rpyc-async</h2>
     <table>
